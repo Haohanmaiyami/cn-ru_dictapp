@@ -344,7 +344,7 @@ def _block_tree(body: str) -> _Node:
     return root
 
 
-def _block(node: _Node, level: int, kind: str) -> dict:
+def _block(node: _Node, level: int, kind: str, lenient: bool = False) -> dict:
     references: list[dict] = []
     value = _clean("".join(_inline(child, references) for child in node.children))
     if not value:
@@ -355,9 +355,14 @@ def _block(node: _Node, level: int, kind: str) -> dict:
         # A decimal such as '1.5 метра' is content, not a numbered sense.
         match = re.match(r"^([0-9]+)(?:\)\s*|\.(?:\s+|$))", value)
         if match:
-            number, value = match.group(1), value[match.end():].strip()
-            if not value:
+            rest = value[match.end():].strip()
+            if rest:
+                number, value = match.group(1), rest
+            elif not lenient:
                 raise _Unsupported("Number without definition")
+            # Lenient: BRuKS puts a bare '3)' in its own paragraph and the
+            # content in the next ones. Keep it as the literal text '3)' with
+            # no extracted number, exactly as the source shows it.
     else:
         # Keep the complete source example even when the v1 pair heuristic is
         # too ambiguous (pinyin, Latin words, interleaved languages, links).
@@ -370,7 +375,7 @@ def _block(node: _Node, level: int, kind: str) -> dict:
             "references": references, "chinese": chinese, "translation": translation}
 
 
-def _paragraph_blocks(node: _Node) -> list[dict]:
+def _paragraph_blocks(node: _Node, lenient: bool = False) -> list[dict]:
     """Emit source-order runs, with exactly the source's explicit indent level."""
     level = int(node.tag[1:])
     result: list[dict] = []
@@ -378,7 +383,7 @@ def _paragraph_blocks(node: _Node) -> list[dict]:
 
     def flush() -> None:
         if _plain(pending).strip():
-            result.append(_block(pending, level, "definition"))
+            result.append(_block(pending, level, "definition", lenient))
         pending.children.clear()
 
     for child in node.children:
@@ -386,10 +391,10 @@ def _paragraph_blocks(node: _Node) -> list[dict]:
             pending.children.append(child)
         elif child.tag == "ex":
             flush()
-            result.append(_block(child, level, "example"))
+            result.append(_block(child, level, "example", lenient))
         elif child.tag in _PARAGRAPHS:
             flush()
-            result.extend(_paragraph_blocks(child))
+            result.extend(_paragraph_blocks(child, lenient))
         else:
             raise _Unsupported("Unexpected article structure")
     flush()
@@ -398,7 +403,7 @@ def _paragraph_blocks(node: _Node) -> list[dict]:
     return result
 
 
-def _parse_v2(body: str) -> dict | None:
+def _parse_v2(body: str, lenient: bool = False) -> dict | None:
     try:
         tree = _block_tree(body)
         prefix: list[str] = []
@@ -412,7 +417,7 @@ def _parse_v2(body: str) -> dict | None:
                         if not all(part.strip() == "_" or _is_pinyin(part.strip())
                                    for part in pronunciations):
                             raise _Unsupported("Unrecognized article prefix")
-                blocks.extend(_paragraph_blocks(child))
+                blocks.extend(_paragraph_blocks(child, lenient))
             elif isinstance(child, str):
                 if not blocks:
                     prefix.append(child)
@@ -425,11 +430,16 @@ def _parse_v2(body: str) -> dict | None:
         return None
 
 
-def parse_dsl_article(body: str) -> dict | None:
+def parse_dsl_article(body: str, *, lenient: bool = False) -> dict | None:
     """Prefer the unchanged v1 contract; otherwise preserve ordered v2 blocks.
 
     V2 records explicit source levels (1–4), not inferred ownership or new
     dictionary meanings. Callers must retain raw/legacy fields on None.
+
+    ``lenient`` only adds a last resort for source that every established path
+    above rejects, so any article that already parses is returned unchanged.
+    It is used where articles are written (import/backfill) and to style an
+    article already stored that way; request-time parsing stays strict.
     """
     if not isinstance(body, str) or not body.strip():
         return None
@@ -443,4 +453,10 @@ def parse_dsl_article(body: str) -> dict | None:
     # previously unsupported source and is validated by this same v2 parser.
     from dictapp.dsl_recovery import recovery_source
     recovered = recovery_source(body)
-    return _parse_v2(recovered) if recovered is not None else None
+    result = _parse_v2(recovered) if recovered is not None else None
+    if result is not None or not lenient:
+        return result
+    result = _parse_v2(body, lenient=True)
+    if result is None and recovered is not None:
+        result = _parse_v2(recovered, lenient=True)
+    return result

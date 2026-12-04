@@ -14,7 +14,9 @@ def parse_reverse_article(headword: str, body: str) -> dict | None:
     headword = normalized_headword(headword)
     if not headword or not re.search(r"[А-Яа-яЁё]", headword):
         return None
-    parsed = parse_dsl_article(body)
+    # Written once by import/backfill; the extra last-resort rules never change
+    # an article the strict parser already accepts.
+    parsed = parse_dsl_article(body, lenient=True)
     if parsed is None:
         return None
     return dict(parsed, source={"dictionary": "bruks", "language": "ru", "headword": headword})

@@ -247,6 +247,13 @@ def _aligned_rows(body: str, parsed: dict):
 @lru_cache(maxsize=128)
 def _source_formatting(body: str):
     parsed = parse_dsl_article(body)
+    lenient = False
+    if parsed is None:
+        # Only an article stored through the lenient writer path can match this
+        # (enrich_article compares it with the stored article); strict parses
+        # keep exactly the previous behavior below.
+        parsed = parse_dsl_article(body, lenient=True)
+        lenient = parsed is not None
     if parsed is None:
         return None
     try:
@@ -259,7 +266,7 @@ def _source_formatting(body: str):
         # article, including levels, order and reference targets, is unchanged.
         from dictapp.dsl_recovery import recovery_source
         canonical = recovery_source(body)
-        if canonical is None or _parse_v2(canonical) != parsed:
+        if canonical is None or _parse_v2(canonical, lenient) != parsed:
             return None
         try:
             rows = _aligned_rows(canonical, parsed)
