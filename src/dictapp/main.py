@@ -19,11 +19,13 @@ from dictapp.schemas import AITranslateRuToCnRequest, AITranslateRuToCnResponse
 from dictapp.repo import get_effective_pinyin
 from dictapp.presentation import present_entry
 from dictapp.diagnostics import RequestDiagnosticsMiddleware
+from dictapp.segment_api import router as segment_router
 
 app = FastAPI(
     title="Chinese-Russian Dictionary MVP",
 )
 app.add_middleware(RequestDiagnosticsMiddleware)
+app.include_router(segment_router)
 
 
 app.mount("/static", StaticFiles(directory="src/dictapp/static"), name="static")
